@@ -1,7 +1,7 @@
 {
   "name": "SnapFB — Downloader Video Facebook",
   "short_name": "SnapFB",
-  "description": "Download video Facebook kualitas HD/SD (MP4) dan ekstrak audio (MP3) gratis.",
+  "description": "Download video Facebook kualitas HD (MP4) dan ekstrak audio (MP3) gratis.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

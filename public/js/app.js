@@ -45,7 +45,6 @@
     pasteBtn: $('pasteBtn'),
     processBtn: $('processBtn'),
     hdBtn: $('downloadHdBtn'),
-    sdBtn: $('downloadSdBtn'),
     mp3Btn: $('downloadMp3Btn'),
     previewIdle: $('previewIdle'),
     previewLoading: $('previewLoading'),
@@ -64,6 +63,7 @@
 
   let currentResult = null; // holds last successful extraction data
   let progressTimer = null;
+  let isProcessing = false;
 
   /* ============================================================
    * INIT
@@ -204,6 +204,9 @@
       return;
     }
 
+    if (isProcessing) return;
+    isProcessing = true;
+    currentResult = null;
     setLoadingState(true);
     resetDownloadButtons();
 
@@ -228,13 +231,15 @@
         throw new Error(json.message || 'Gagal memproses link.');
       }
 
-      currentResult = json.data;
+      currentResult = json;
       renderPreview(currentResult);
       enableDownloadButtons();
       showToast('success', 'Video berhasil ditemukan! Silakan pilih format unduhan.');
     } catch (err) {
       setLoadingState(false, true);
       showToast('error', err.message || 'Terjadi kesalahan. Coba lagi.');
+    } finally {
+      isProcessing = false;
     }
   }
 
@@ -281,26 +286,30 @@
 
   function resetDownloadButtons() {
     els.hdBtn.disabled = true;
-    els.sdBtn.disabled = true;
     els.mp3Btn.disabled = true;
   }
 
   function enableDownloadButtons() {
     els.hdBtn.disabled = !currentResult?.videoHd;
-    els.sdBtn.disabled = !currentResult?.videoSd;
     els.mp3Btn.disabled = !currentResult?.audio;
+    setLabel(els.hdBtn, currentResult?.videoHd ? 'MP4 HD' : 'HD tidak tersedia');
+    setLabel(els.mp3Btn, currentResult?.audio ? 'MP3' : 'MP3 tidak tersedia');
+  }
+
+  // Ganti teks tombol tanpa menghapus ikonnya.
+  function setLabel(btn, text) {
+    btn.lastChild.textContent = ` ${text}`;
   }
 
   /* ============================================================
    * DOWNLOAD ACTIONS
    * ========================================================== */
   els.hdBtn.addEventListener('click', () => handleDownload('hd'));
-  els.sdBtn.addEventListener('click', () => handleDownload('sd'));
   els.mp3Btn.addEventListener('click', () => handleDownload('mp3'));
 
   async function handleDownload(type) {
     if (!currentResult) return;
-    const fileUrl = { hd: currentResult.videoHd, sd: currentResult.videoSd, mp3: currentResult.audio }[type];
+    const fileUrl = { hd: currentResult.videoHd, mp3: currentResult.audio }[type];
     if (!fileUrl) {
       showToast('error', `File ${type.toUpperCase()} tidak tersedia untuk video ini.`);
       return;
@@ -311,13 +320,20 @@
       .replace(/[^a-z0-9]+/g, '-')
       .slice(0, 40);
     const filename = `${safeTitle || 'snapfb'}-${type}-${Date.now()}.${type === 'mp3' ? 'mp3' : 'mp4'}`;
+    const btn = type === 'mp3' ? els.mp3Btn : els.hdBtn;
+    btn.disabled = true;
 
     showToast('info', `Menyiapkan unduhan ${type.toUpperCase()}…`);
 
     try {
-      const res = await fetch(fileUrl);
-      if (!res.ok) throw new Error('network');
+      const res = await fetch(BACKEND_URL + fileUrl);
+      const mime = res.headers.get('content-type') || '';
+      if (!res.ok || !mime.startsWith(type === 'mp3' ? 'audio/' : 'video/')) {
+        const json = mime.includes('json') ? await res.json() : {};
+        throw new Error(json.message || `Unduhan ${type.toUpperCase()} gagal.`);
+      }
       const blob = await res.blob();
+      if (!blob.size) throw new Error('File yang diterima kosong.');
       const objectUrl = URL.createObjectURL(blob);
 
       const a = document.createElement('a');
@@ -326,15 +342,14 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(objectUrl);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
 
       showToast('success', `${type.toUpperCase()} berhasil diunduh.`);
       addToHistory(type);
-    } catch {
-      // Fallback: buka di tab baru jika blob-fetch diblokir (mis. CORS)
-      window.open(fileUrl, '_blank', 'noopener');
-      showToast('info', 'File dibuka di tab baru — klik kanan lalu "Simpan sebagai" untuk mengunduh.');
-      addToHistory(type);
+    } catch (err) {
+      showToast('error', err.message || 'Unduhan gagal.');
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -388,7 +403,7 @@
           <p class="text-sm font-medium line-clamp-2">${escapeHtml(item.title)}</p>
           <p class="text-xs text-black/40 dark:text-white/40 mt-1">${dateStr}</p>
           <span class="inline-flex items-center gap-1 mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full ${item.type === 'mp3' ? 'bg-black/10 dark:bg-white/10' : 'bg-fbblue/10 text-fbblue'}">
-            <i class="fa-solid ${item.type === 'mp3' ? 'fa-music' : 'fa-video'}"></i> ${item.type === 'mp3' ? 'MP3' : 'MP4 ' + item.type.toUpperCase()}
+            <i class="fa-solid ${item.type === 'mp3' ? 'fa-music' : 'fa-video'}"></i> ${item.type === 'mp3' ? 'MP3' : (item.type === 'hd' ? 'MP4 HD' : 'MP4')}
           </span>
         </div>
         <button data-id="${item.id}" class="remove-history-btn text-black/25 dark:text-white/25 hover:text-fbblue transition-colors self-start" title="Hapus">

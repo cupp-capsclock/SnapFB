@@ -4,9 +4,9 @@
 
 # SnapFB
 
-**Download video Facebook HD/SD & MP3 — cepat, gratis, tanpa akun.**
+**Download video Facebook HD & MP3 — cepat, gratis, tanpa akun.**
 
-Unduh video (MP4 HD/SD) dan ekstrak audio (MP3) langsung dari browser, dengan tampilan modern, responsif, dan mode gelap/terang.
+Unduh video (MP4 HD) dan ekstrak audio (MP3) langsung dari browser, dengan tampilan modern, responsif, dan mode gelap/terang.
 
 ![Node.js](https://img.shields.io/badge/Node.js-18+-339933?logo=nodedotjs&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-4-000000?logo=express&logoColor=white)
@@ -31,7 +31,7 @@ Unduh video (MP4 HD/SD) dan ekstrak audio (MP3) langsung dari browser, dengan ta
 <td width="50%" valign="top">
 
 ### Unduhan
-- **Video HD & SD** — format MP4.
+- **Video HD** — format MP4.
 - **Ekstraksi audio** — simpan sebagai MP3.
 - **Preview** — cover dan judul sebelum mengunduh.
 - **Riwayat unduhan** — akses cepat ke link sebelumnya.
@@ -56,7 +56,7 @@ Unduh video (MP4 HD/SD) dan ekstrak audio (MP3) langsung dari browser, dengan ta
 
 1. Buka video Facebook (harus publik), lalu salin link-nya.
 2. Tempel link di kolom yang tersedia (atau klik tombol tempel).
-3. Pilih unduhan: **MP4 HD**, **MP4 SD**, atau **MP3**.
+3. Pilih unduhan: **MP4 HD** atau **MP3**.
 
 Tanpa instalasi dan tanpa akun — langsung pakai lewat browser.
 
@@ -68,7 +68,7 @@ Tanpa instalasi dan tanpa akun — langsung pakai lewat browser.
 | Frontend | HTML, Tailwind CSS, JavaScript vanilla |
 | Hosting | Vercel |
 | Font | Poppins (display) + Inter (body) |
-| Ekstraksi | Scraper `src/scraper/facebook.js` (provider pihak ketiga getfvido.com) |
+| Ekstraksi | Scraper `src/scraper/facebook.js` (membaca halaman publik Facebook; MP3 via ffmpeg) |
 
 ## 🔒 Keamanan & Etika
 

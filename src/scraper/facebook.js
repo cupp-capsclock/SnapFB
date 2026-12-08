@@ -1,178 +1,160 @@
 /**
- * Name : Facebook Downloader
- * Creator : Razeerh
- * Source : https://whatsapp.com/channel/0029VbCN4sQLo4hhDCkOHX1m
- * Base Web/Apps : https://getfvido(.)com
- * Type : Scraper/JSON
- * Description : Video Facebook Downloader Ekstrak MP4 HD/SD, semua format yang tersedia,
- *               dan tautan audio MP3 siap pakai dari URL video Facebook publik.
- * Note : Error fix sendiri.
- *
- * Catatan integrasi: versi CommonJS dari scraper asli (ESM) supaya cocok dengan
- * server Express di project ini. Logika scraping tidak diubah.
- **/
-
-const BASE_URL = 'https://getfvido.com';
-const API_URL = `${BASE_URL}/wp-json/aio-dl/video-data/`;
-const MP3_ENDPOINT = 'https://fbdownlo.com/stream-audio?url=';
-const TIMEOUT_MS = 30000;
-
-const USER_AGENTS = [
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-];
-
-const HTTP_STATUS = {
-  200: 'OK',
-  301: 'Moved Permanently',
-  302: 'Found',
-  400: 'Bad Request',
-  403: 'Forbidden',
-  404: 'Not Found',
-  429: 'Too Many Requests',
-  500: 'Internal Server Error',
-  503: 'Service Unavailable',
+ * Scraper Facebook: membaca halaman video PUBLIK langsung dari Facebook.
+ * Tidak memakai cookie/akun dan tidak melewati login atau CAPTCHA.
+ */
+const TIMEOUT_MS = 15000;
+const HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+  'Sec-Fetch-Dest': 'document',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Site': 'none',
 };
 
-const userAgent = () => USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
+const ERRORS = {
+  INVALID_URL: [400, 'Link Facebook tidak valid.'],
+  NOT_FOUND: [404, 'Video tidak ditemukan atau sudah dihapus.'],
+  LOGIN_REQUIRED: [403, 'Facebook meminta login untuk link ini. Videonya mungkin tidak publik, atau Facebook membatasi server kami.'],
+  BLOCKED: [502, 'Facebook menolak atau meminta verifikasi untuk permintaan server.'],
+  RATE_LIMITED: [429, 'Facebook membatasi jumlah permintaan. Coba lagi nanti.'],
+  UNREACHABLE: [502, 'Facebook tidak dapat diakses saat ini.'],
+  TIMEOUT: [504, 'Permintaan ke Facebook mengalami timeout.'],
+  NO_MEDIA: [422, 'Video tidak dapat diproses: data video tidak ditemukan di halaman.'],
+};
 
-function reply(status, data = [], error) {
-  return [
-    {
-      status,
-      response: HTTP_STATUS[status] ?? 'Unknown',
-      ...(error ? { error: `ERROR ${status} ${HTTP_STATUS[status] ?? 'Unknown'}: ${error}` } : {}),
-    },
-    { data },
-  ];
-}
-
-async function getToken() {
-  const res = await fetch(`${BASE_URL}/`, {
-    headers: {
-      'User-Agent': userAgent(),
-      Accept: 'text/html,application/xhtml+xml',
-    },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Token page returned HTTP ${res.status}`);
+class ScrapeError extends Error {
+  constructor(code, detail) {
+    super(detail || code);
+    this.code = code;
+    [this.status, this.publicMessage] = ERRORS[code];
   }
+}
 
-  const html = await res.text();
-  const token =
-    html.match(/id="token"[^>]*value="([^"]+)"/)?.[1] ??
-    html.match(/name="token"[^>]*value="([^"]+)"/)?.[1];
+const isFacebookHost = (h) => /(^|\.)(facebook\.com|fb\.com|fb\.watch)$/i.test(h);
 
-  if (!token) {
-    throw new Error('Downloader token not found');
+function parseUrl(input, base) {
+  let u;
+  try { u = new URL(String(input).trim(), base); } catch { throw new ScrapeError('INVALID_URL'); }
+  if (!/^https?:$/.test(u.protocol) || !isFacebookHost(u.hostname) || u.username || u.port || u.pathname + u.search === '/') {
+    throw new ScrapeError('INVALID_URL');
   }
-
-  return token;
+  u.protocol = 'https:';
+  if (/^(m|mbasic|mobile|web)\.facebook\.com$/i.test(u.hostname) || /^(facebook|fb)\.com$/i.test(u.hostname)) {
+    u.hostname = 'www.facebook.com';
+  }
+  return u;
 }
 
-function normalizeFormats(medias) {
-  return medias
-    .filter((media) => media && media.url)
-    .map((media) => ({
-      quality: media.quality ?? 'Unknown',
-      extension: media.extension ?? '',
-      size: media.size ?? 0,
-      formattedSize: media.formattedSize ?? '',
-      video: Boolean(media.videoAvailable),
-      audio: Boolean(media.audioAvailable),
-      url: media.url,
-    }));
+const videoId = (u) =>
+  u.searchParams.get('v') || u.pathname.match(/\/(?:reel|videos)\/(?:[^/]+\/)?(\d+)/)?.[1] || null;
+
+// Redirect diikuti manual agar tidak pernah keluar dari domain Facebook.
+async function loadPage(input) {
+  let url = parseUrl(input);
+  let id = videoId(url);
+  for (let hop = 0; hop < 6; hop++) {
+    const res = await fetch(url, { headers: HEADERS, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const location = res.headers.get('location');
+    if (res.status >= 300 && res.status < 400 && location) {
+      if (/\/(login|checkpoint)(\.php|\/|\?|$)/.test(location)) throw new ScrapeError('LOGIN_REQUIRED', `redirect ke login (HTTP ${res.status})`);
+      url = parseUrl(location, url);
+      id = videoId(url) || id;
+      continue;
+    }
+    if (res.status === 404 || res.status === 410) throw new ScrapeError('NOT_FOUND');
+    if (res.status === 429) throw new ScrapeError('RATE_LIMITED');
+    if (res.status === 400 || res.status === 403) throw new ScrapeError('BLOCKED', `HTTP ${res.status}`);
+    if (!res.ok) throw new ScrapeError('UNREACHABLE', `HTTP ${res.status}`);
+    return { html: await res.text(), id };
+  }
+  throw new ScrapeError('UNREACHABLE', 'redirect terlalu banyak');
 }
 
-async function facebook(url) {
+const decodeEntities = (s) => s
+  .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+  .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+const meta = (html, prop) => {
+  const m = html.match(new RegExp(`<meta[^>]+property="og:${prop}"[^>]+content="([^"]*)"`, 'i'));
+  return m ? decodeEntities(m[1]) : null;
+};
+
+function audioFromManifest(xml) {
+  for (const [block] of String(xml).matchAll(/<Representation\b[\s\S]*?<\/Representation>/g)) {
+    if (!/mimeType="audio\//.test(block)) continue;
+    const base = block.match(/<BaseURL>([^<]+)<\/BaseURL>/)?.[1];
+    if (base) return decodeEntities(base);
+  }
+  return null;
+}
+
+// Kumpulkan media per ID video, supaya video rekomendasi tidak ikut terambil.
+function collect(node, id, found) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) return node.forEach((n) => collect(n, id, found));
+  const own = node.videoId || node.video_id || node.id;
+  if (typeof own === 'string' && /^\d+$/.test(own)) id = own;
+
+  const get = () => {
+    const key = id || 'unknown';
+    if (!found.has(key)) found.set(key, {});
+    return found.get(key);
+  };
+  const hd = node.browser_native_hd_url || node.playable_url_quality_hd || node.hd_src
+    || (node.metadata?.quality === 'HD' && node.progressive_url);
+  if (typeof hd === 'string') get().hd ||= hd;
+  if (typeof node.manifest_xml === 'string' || typeof node.dash_manifest === 'string') {
+    const audio = audioFromManifest(node.manifest_xml || node.dash_manifest);
+    if (audio) get().audio ||= audio;
+  }
+  const thumb = node.preferred_thumbnail?.image?.uri;
+  if (thumb) get().cover ||= thumb;
+  if (node.playable_duration_in_ms) get().ms ||= node.playable_duration_in_ms;
+
+  Object.values(node).forEach((v) => collect(v, id, found));
+}
+
+function extract(html, id) {
+  const found = new Map();
+  for (const [, json] of html.matchAll(/<script type="application\/json"[^>]*>([\s\S]*?)<\/script>/g)) {
+    try { collect(JSON.parse(json), null, found); } catch { /* blok bukan JSON valid */ }
+  }
+  const withMedia = [...found].filter(([, v]) => v.hd || v.audio);
+  // Jangan menebak: tanpa ID, hanya terima bila ada tepat satu video.
+  if (id) return found.get(id) || null;
+  return withMedia.length === 1 ? withMedia[0][1] : null;
+}
+
+async function facebook(input) {
   try {
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
-      return reply(400, [], 'A valid Facebook video URL is required');
+    const { html, id } = await loadPage(input);
+    const media = extract(html, id);
+    if (!media || (!media.hd && !media.audio)) {
+      if (/id="login_form"|name="login"/.test(html)) throw new ScrapeError('LOGIN_REQUIRED', 'halaman login');
+      if (/captcha|checkpoint_title/i.test(html) && html.length < 100000) throw new ScrapeError('BLOCKED', 'halaman verifikasi');
+      if (/This (video|content) isn(&#039;|'|’)t available/i.test(html)) throw new ScrapeError('NOT_FOUND');
+      throw new ScrapeError('NO_MEDIA', `id=${id} panjangHtml=${html.length}`);
     }
-
-    const token = await getToken();
-
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'User-Agent': userAgent(),
-        Accept: 'application/json',
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Origin: BASE_URL,
-        Referer: `${BASE_URL}/`,
-      },
-      body: new URLSearchParams({ url, token }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-
-    const body = await res.text();
-    let json;
-
-    try {
-      json = JSON.parse(body);
-    } catch {
-      throw new Error(`Engine returned non-JSON response (HTTP ${res.status})`);
-    }
-
-    if (!res.ok || json.error) {
-      const status = res.status === 200 ? 400 : res.status;
-      return reply(status, [], json.error ?? `Engine returned HTTP ${res.status}`);
-    }
-
-    const formats = normalizeFormats(Array.isArray(json.medias) ? json.medias : []);
-
-    if (!formats.length) {
-      return reply(404, [], 'No downloadable media found for this URL');
-    }
-
-    const videos = formats.filter((format) => format.video);
-    const audios = formats.filter((format) => format.audio && !format.video);
-    const hd = [...videos].sort((a, b) => b.size - a.size)[0] ?? null;
-    const sd = [...videos].sort((a, b) => a.size - b.size)[0] ?? null;
-    const audio = audios[0] ?? null;
-    const mp3Source = audio?.url ?? hd?.url ?? null;
-    const mp3 = audio?.extension === 'mp3'
-      ? audio.url
-      : mp3Source
-        ? MP3_ENDPOINT + encodeURIComponent(mp3Source)
-        : null;
-
-    const data = {
-      url,
-      title: json.title ?? null,
-      thumbnail: json.thumbnail ?? null,
-      duration: json.duration ?? null,
-      source: json.source ?? 'facebook',
-      formats,
-      downloads: {
-        hd: hd?.url ?? null,
-        sd: sd?.url ?? null,
-        audio: audio?.url ?? null,
-        mp3,
-      },
+    const sec = Math.round((media.ms || 0) / 1000);
+    return {
+      title: meta(html, 'title') || meta(html, 'description') || 'Video Facebook',
+      cover: media.cover || meta(html, 'image'),
+      duration: sec ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : null,
+      hd: media.hd || null,
+      // File HD progresif sudah berisi audio, jadi bisa jadi sumber MP3.
+      audioSource: media.audio || media.hd || null,
     };
-
-    return reply(200, [data]);
   } catch (err) {
-    const message = err?.name === 'TimeoutError'
-      ? `Request timed out after ${TIMEOUT_MS / 1000}s`
-      : err?.message ?? 'Unexpected error';
-
-    return reply(500, [], message);
+    if (err instanceof ScrapeError) throw err;
+    if (err.name === 'TimeoutError') throw new ScrapeError('TIMEOUT');
+    throw new ScrapeError('UNREACHABLE', err.cause?.code || err.message);
   }
 }
 
-module.exports = { facebook };
+module.exports = { facebook, extract, parseUrl, ScrapeError };
 
-// Opsional: jalankan langsung lewat CLI -> node src/scraper/facebook.js <url>
 if (require.main === module) {
-  const url = process.argv[2];
-  if (!url) {
-    console.error('Usage: node src/scraper/facebook.js <facebook-video-url>');
-    process.exit(1);
-  }
-  facebook(url).then((result) => console.log(JSON.stringify(result, null, 2)));
+  facebook(process.argv[2] || '').then(console.log, (e) => console.error(e.code, e.message));
 }

@@ -4,7 +4,8 @@ const cors = require('cors');
 const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
-const { facebook } = require('./scraper/facebook');
+const { facebook, parseUrl, ScrapeError } = require('./scraper/facebook');
+const { sendDownload, isCdnUrl } = require('./media');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -54,15 +55,6 @@ const limiter = rateLimit({
 });
 app.use('/api/', limiter);
 
-// ---------- Helpers ----------
-const FACEBOOK_URL_REGEX =
-  /^https?:\/\/((www|m|web|mbasic|mobile)\.)?(facebook\.com|fb\.com|fb\.watch)\/.+$/i;
-
-function isValidFacebookUrl(url) {
-  if (typeof url !== 'string') return false;
-  return FACEBOOK_URL_REGEX.test(url.trim());
-}
-
 // ---------- Routes ----------
 app.get('/api/health', (_req, res) => {
   res.json({ success: true, message: 'SnapFB API aktif' });
@@ -70,57 +62,37 @@ app.get('/api/health', (_req, res) => {
 
 app.post('/api/facebook', async (req, res) => {
   try {
-    const { url } = req.body || {};
-
-    if (!url || !isValidFacebookUrl(url)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Link Facebook tidak valid. Pastikan link berasal dari facebook.com atau fb.watch.',
-      });
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    parseUrl(url);
+    const d = await facebook(url);
+    const link = (type, src) => (src && isCdnUrl(src)
+      ? `/api/download?${new URLSearchParams({ type, src, name: d.title })}`
+      : null);
+    const videoHd = link('hd', d.hd);
+    const audio = link('mp3', d.audioSource);
+    if (!videoHd && !audio) {
+      return res.status(422).json({ success: false, message: 'Format HD dan audio tidak tersedia untuk video ini.' });
     }
-
-    const [meta, body] = await facebook(url.trim());
-
-    if (meta.status !== 200 || !body.data?.[0]) {
-      const notFound = meta.status === 404;
-      console.error('[SnapFB] Scraper:', meta.error || meta.response);
-      return res.status(notFound ? 404 : 502).json({
-        success: false,
-        message: notFound
-          ? 'Video tidak ditemukan. Video mungkin privat, dihapus, atau link salah.'
-          : 'Gagal mengambil data video. Pastikan video bersifat publik lalu coba lagi.',
-      });
-    }
-
-    const d = body.data[0];
-    const { hd, sd, mp3 } = d.downloads;
-
     return res.json({
       success: true,
-      data: {
-        title: d.title || 'Video Facebook',
-        cover: d.thumbnail || null,
-        duration: d.duration || null,
-        videoHd: hd || null,
-        // SD hanya ditampilkan bila benar-benar berbeda dari HD
-        videoSd: sd && sd !== hd ? sd : null,
-        audio: mp3 || null,
-        formats: d.formats.filter((f) => f.video).map((f) => ({
-          quality: f.quality,
-          size: f.formattedSize,
-          url: f.url,
-        })),
-        originalUrl: url.trim(),
-      },
+      title: d.title,
+      cover: d.cover,
+      duration: d.duration,
+      videoHd,
+      audio,
+      originalUrl: url,
     });
   } catch (err) {
-    console.error('[SnapFB] Error:', err.message);
-    return res.status(500).json({
-      success: false,
-      message: 'Terjadi kesalahan pada server saat memproses link.',
-    });
+    if (err instanceof ScrapeError) {
+      console.error('[SnapFB] Scraper:', err.code, err.message);
+      return res.status(err.status).json({ success: false, code: err.code, message: err.publicMessage });
+    }
+    console.error('[SnapFB] Error:', err);
+    return res.status(500).json({ success: false, message: 'Terjadi kesalahan pada server saat memproses link.' });
   }
 });
+
+app.get('/api/download', sendDownload);
 
 // Fallback ke index.html untuk single-page routing sederhana
 app.get('*', (_req, res) => {
