@@ -1,0 +1,19 @@
+{
+  "name": "snapfb",
+  "version": "1.0.0",
+  "description": "SnapFB \u2014 Downloader video Facebook (MP4 HD & MP3)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.2.0",
+    "ffmpeg-static": "^5.2.0"
+  },
+  "author": "mkdircup",
+  "license": "MIT"
+}
