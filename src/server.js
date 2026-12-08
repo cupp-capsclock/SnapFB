@@ -33,6 +33,12 @@ app.get('/js/app.js', (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'js', 'a
 // Aset ikon & PWA (hanya file spesifik, bukan seluruh folder public)
 app.use('/icons', express.static(path.join(PUBLIC_DIR, 'icons'), { maxAge: '7d' }));
 app.get('/favicon.ico', (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'favicon.ico')));
+// SEO: sitemap & robots (harus sebelum fallback '*')
+app.get('/sitemap.xml', (_req, res) => {
+  res.type('application/xml');
+  res.sendFile(path.join(PUBLIC_DIR, 'sitemap.xml'));
+});
+app.get('/robots.txt', (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'robots.txt')));
 app.get('/manifest.webmanifest', (_req, res) => {
   res.type('application/manifest+json');
   res.sendFile(path.join(PUBLIC_DIR, 'manifest.webmanifest'));
